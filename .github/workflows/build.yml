@@ -1,4 +1,4 @@
-name: Build Native Android APK
+كname: Build Native Android APK
 on:
   push:
   workflow_dispatch:
@@ -11,10 +11,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Generate Pure Android Project & Build APK
         run: |
-          mkdir -p app/src/main/java/com/simbridge app/src/main/res/values gradle/wrapper
+          mkdir -p app/src/main/java/com/simbridge
           
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -205,8 +204,7 @@ jobs:
           }
           EOF
 
-          gradle wrapper --gradle-version 8.4
-          ./gradlew assembleDebug
+          gradle assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
