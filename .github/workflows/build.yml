@@ -12,14 +12,15 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
+          flutter-version: '3.24.5'
           channel: 'stable'
       - name: Initialize Android Project & Permissions
         run: |
           flutter create . --platforms=android --org com.simbridge --project-name sim_bridge_android
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.READ_PHONE_STATE"\/>\n    <uses-permission android:name="android.permission.READ_CALL_LOG"\/>\n    <uses-permission android:name="android.permission.RECEIVE_SMS"\/>\n    <uses-permission android:name="android.permission.READ_SMS"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
-          sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
+          sed -i -E 's/(org\.jetbrains\.kotlin\.android["'\''][[:space:]]+version[[:space:]]+["'\''])[^"'\'']+/\11.9.24/g' android/settings.gradle
+          cat android/settings.gradle
       - name: Build APK
         run: flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
