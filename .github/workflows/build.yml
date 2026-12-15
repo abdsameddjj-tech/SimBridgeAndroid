@@ -19,6 +19,7 @@ jobs:
           flutter create . --platforms=android --org com.simbridge --project-name sim_bridge_android
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.READ_PHONE_STATE"\/>\n    <uses-permission android:name="android.permission.READ_CALL_LOG"\/>\n    <uses-permission android:name="android.permission.RECEIVE_SMS"\/>\n    <uses-permission android:name="android.permission.READ_SMS"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
+          sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
       - name: Build APK
         run: flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
