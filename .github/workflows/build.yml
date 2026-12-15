@@ -1,34 +1,83 @@
-name: Build Android APK
+name: Build Native Android APK
 on: [push]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-      - name: Setup Native Android Bridge
+      - uses: android-actions/setup-android@v3
+      - name: Generate Pure Android Project & Build APK
         run: |
-          flutter create . --platforms=android --org com.simbridge --project-name sim_bridge_android
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
-          python3 -c '
-          import os
-          manifest = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          mkdir -p app/src/main/java/com/simbridge app/src/main/res/values gradle/wrapper
+          
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SimBridge"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.simbridge'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.simbridge"
+                  minSdk 23
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
               <uses-permission android:name="android.permission.READ_CALL_LOG"/>
               <uses-permission android:name="android.permission.RECEIVE_SMS"/>
               <uses-permission android:name="android.permission.READ_SMS"/>
-              <application android:label="SimBridge" android:name="${applicationName}" android:icon="@mipmap/ic_launcher">
-                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
-                      <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme"/>
+              <application android:label="SimBridge" android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
@@ -40,49 +89,88 @@ jobs:
                           <action android:name="android.provider.Telephony.SMS_RECEIVED"/>
                       </intent-filter>
                   </receiver>
-                  <meta-data android:name="flutterEmbedding" android:value="2"/>
               </application>
-          </manifest>"""
-          open("android/app/src/main/AndroidManifest.xml", "w").write(manifest)
-          pkg_dir = "android/app/src/main/kotlin/com/simbridge/sim_bridge_android"
-          os.makedirs(pkg_dir, exist_ok=True)
-          main_kt = """package com.simbridge.sim_bridge_android
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/simbridge/MainActivity.kt
+          package com.simbridge
+
           import android.Manifest
           import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
-          import io.flutter.embedding.android.FlutterActivity
-          import io.flutter.embedding.engine.FlutterEngine
-          import io.flutter.plugin.common.MethodChannel
-          class MainActivity: FlutterActivity() {
-              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-                  super.configureFlutterEngine(flutterEngine)
-                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.simbridge/native").setMethodCallHandler { call, result ->
-                      if (call.method == "requestPermissions") {
-                          val perms = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
-                          val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-                          if (missing.isNotEmpty()) {
-                              ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
-                              result.success("يرجى الموافقة على الصلاحيات")
-                          } else {
-                              result.success("شغّال ومرتبط بالآيفون")
-                          }
-                      }
+
+          class MainActivity : AppCompatActivity() {
+              private lateinit var statusText: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.BLACK)
+                      setPadding(40, 40, 40, 40)
+                  }
+                  statusText = TextView(this).apply {
+                      text = "جاري التحقق من الصلاحيات..."
+                      textSize = 20f
+                      setTextColor(Color.GREEN)
+                      gravity = Gravity.CENTER
+                  }
+                  layout.addView(statusText)
+                  setContentView(layout)
+                  checkPermissions()
+              }
+
+              private fun checkPermissions() {
+                  val perms = arrayOf(
+                      Manifest.permission.READ_PHONE_STATE,
+                      Manifest.permission.READ_CALL_LOG,
+                      Manifest.permission.RECEIVE_SMS,
+                      Manifest.permission.READ_SMS
+                  )
+                  val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                  if (missing.isNotEmpty()) {
+                      ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+                  } else {
+                      statusText.text = "SimBridge شغّال ومرتبط بالآيفون ✅\n\nاتركه في الخلفية لاستقبال المكالمات والرسائل"
                   }
               }
-          }"""
-          open(f"{pkg_dir}/MainActivity.kt", "w").write(main_kt)
-          recv_kt = """package com.simbridge.sim_bridge_android
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                      statusText.text = "SimBridge شغّال ومرتبط بالآيفون ✅\n\nاتركه في الخلفية لاستقبال المكالمات والرسائل"
+                  } else {
+                      statusText.text = "يرجى تفعيل صلاحيات الهاتف والرسائل من الإعدادات"
+                      statusText.setTextColor(Color.RED)
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/simbridge/SimReceiver.kt
+          package com.simbridge
+
           import android.content.BroadcastReceiver
           import android.content.Context
           import android.content.Intent
           import android.provider.Telephony
           import android.telephony.TelephonyManager
+          import org.json.JSONObject
           import java.net.HttpURLConnection
           import java.net.URL
-          import org.json.JSONObject
+
           class SimReceiver : BroadcastReceiver() {
               private val dbUrl = "https://mysim-b2ae5-default-rtdb.firebaseio.com"
+
               override fun onReceive(context: Context, intent: Intent) {
                   if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
                       val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
@@ -98,6 +186,7 @@ jobs:
                       }
                   }
               }
+
               private fun sendFirebase(node: String, payload: String) {
                   Thread {
                       try {
@@ -111,13 +200,13 @@ jobs:
                       } catch (_: Exception) {}
                   }.start()
               }
-          }"""
-          open(f"{pkg_dir}/SimReceiver.kt", "w").write(recv_kt)
-          '
-      - name: Build APK
-        run: flutter build apk --release --no-tree-shake-icons
+          }
+          EOF
+
+          gradle wrapper --gradle-version 8.4
+          ./gradlew assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SimBridgeAndroid-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
