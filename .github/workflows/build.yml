@@ -14,22 +14,122 @@ jobs:
         with:
           flutter-version: '3.24.5'
           channel: 'stable'
-      - name: Initialize Android Project & Permissions
+      - name: Setup Native Android Bridge
         run: |
           flutter create . --platforms=android --org com.simbridge --project-name sim_bridge_android
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.READ_PHONE_STATE"\/>\n    <uses-permission android:name="android.permission.READ_CALL_LOG"\/>\n    <uses-permission android:name="android.permission.RECEIVE_SMS"\/>\n    <uses-permission android:name="android.permission.READ_SMS"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
-          sed -i -E 's/(org\.jetbrains\.kotlin\.android["'\''][[:space:]]+version[[:space:]]+["'\''])[^"'\'']+/\11.9.24/g' android/settings.gradle
-          flutter pub get
-          python3 -c '
-          import glob, re, os
-          for g in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/*/android/build.gradle")):
-              txt = open(g).read()
-              if "namespace" not in txt and "android {" in txt:
-                  m = os.path.join(os.path.dirname(g), "src/main/AndroidManifest.xml")
-                  pkg = re.search(r"package=\"([^\"]+)\"", open(m).read()).group(1) if os.path.exists(m) else "com.plugin.fix"
-                  open(g, "w").write(txt.replace("android {", f"android {{\n    namespace \"{pkg}\"", 1))
-          '
+          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
+              <uses-permission android:name="android.permission.READ_CALL_LOG"/>
+              <uses-permission android:name="android.permission.RECEIVE_SMS"/>
+              <uses-permission android:name="android.permission.READ_SMS"/>
+              <application android:label="SimBridge" android:name="${applicationName}" android:icon="@mipmap/ic_launcher">
+                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
+                      <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme"/>
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <receiver android:name=".SimReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
+                      <intent-filter android:priority="999">
+                          <action android:name="android.intent.action.PHONE_STATE"/>
+                          <action android:name="android.provider.Telephony.SMS_RECEIVED"/>
+                      </intent-filter>
+                  </receiver>
+                  <meta-data android:name="flutterEmbedding" android:value="2"/>
+              </application>
+          </manifest>
+          EOF
+          mkdir -p android/app/src/main/kotlin/com/simbridge/sim_bridge_android
+          cat << 'EOF' > android/app/src/main/kotlin/com/simbridge/sim_bridge_android/MainActivity.kt
+          package com.simbridge.sim_bridge_android
+
+          import android.Manifest
+          import android.content.pm.PackageManager
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity: FlutterActivity() {
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.simbridge/native").setMethodCallHandler { call, result ->
+                      if (call.method == "requestPermissions") {
+                          val perms = arrayOf(
+                              Manifest.permission.READ_PHONE_STATE,
+                              Manifest.permission.READ_CALL_LOG,
+                              Manifest.permission.RECEIVE_SMS,
+                              Manifest.permission.READ_SMS
+                          )
+                          val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                          if (missing.isNotEmpty()) {
+                              ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+                              result.success("يرجى الموافقة على الصلاحيات")
+                          } else {
+                              result.success("شغّال ومرتبط بالآيفون")
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+          cat << 'EOF' > android/app/src/main/kotlin/com/simbridge/sim_bridge_android/SimReceiver.kt
+          package com.simbridge.sim_bridge_android
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.provider.Telephony
+          import android.telephony.TelephonyManager
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import org.json.JSONObject
+
+          class SimReceiver : BroadcastReceiver() {
+              private val dbUrl = "https://mysim-b2ae5-default-rtdb.firebaseio.com"
+
+              override fun onReceive(context: Context, intent: Intent) {
+                  if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
+                      val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
+                      val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: "رقم مخفي"
+                      if (state == TelephonyManager.EXTRA_STATE_RINGING) {
+                          val json = JSONObject().put("number", number).put("status", "ringing").put("time", System.currentTimeMillis())
+                          sendFirebase("call", json.toString())
+                      } else if (state == TelephonyManager.EXTRA_STATE_IDLE) {
+                          val json = JSONObject().put("status", "ended").put("time", System.currentTimeMillis())
+                          sendFirebase("call", json.toString())
+                      }
+                  } else if (intent.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
+                      val msgs = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+                      for (msg in msgs) {
+                          val sender = msg.displayOriginatingAddress ?: "مرسل غير معروف"
+                          val body = msg.messageBody ?: ""
+                          val json = JSONObject().put("sender", sender).put("body", body).put("time", System.currentTimeMillis())
+                          sendFirebase("sms", json.toString())
+                      }
+                  }
+              }
+
+              private fun sendFirebase(node: String, payload: String) {
+                  Thread {
+                      try {
+                          val conn = URL("$dbUrl/$node.json").openConnection() as HttpURLConnection
+                          conn.requestMethod = "PUT"
+                          conn.setRequestProperty("Content-Type", "application/json")
+                          conn.doOutput = true
+                          conn.outputStream.use { it.write(payload.toByteArray()) }
+                          conn.responseCode
+                          conn.disconnect()
+                      } catch (_: Exception) {}
+                  }.start()
+              }
+          }
+          EOF
       - name: Build APK
         run: flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
