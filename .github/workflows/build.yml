@@ -20,19 +20,16 @@ jobs:
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.READ_PHONE_STATE"\/>\n    <uses-permission android:name="android.permission.READ_CALL_LOG"\/>\n    <uses-permission android:name="android.permission.RECEIVE_SMS"\/>\n    <uses-permission android:name="android.permission.READ_SMS"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
           sed -i -E 's/(org\.jetbrains\.kotlin\.android["'\''][[:space:]]+version[[:space:]]+["'\''])[^"'\'']+/\11.9.24/g' android/settings.gradle
-          cat << 'EOF' >> android/build.gradle
-          subprojects {
-              afterEvaluate { project ->
-                  if (project.hasProperty('android')) {
-                      project.android {
-                          if (namespace == null) {
-                              namespace project.group
-                          }
-                      }
-                  }
-              }
-          }
-          EOF
+          flutter pub get
+          python3 -c '
+          import glob, re, os
+          for g in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/*/android/build.gradle")):
+              txt = open(g).read()
+              if "namespace" not in txt and "android {" in txt:
+                  m = os.path.join(os.path.dirname(g), "src/main/AndroidManifest.xml")
+                  pkg = re.search(r"package=\"([^\"]+)\"", open(m).read()).group(1) if os.path.exists(m) else "com.plugin.fix"
+                  open(g, "w").write(txt.replace("android {", f"android {{\n    namespace \"{pkg}\"", 1))
+          '
       - name: Build APK
         run: flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
